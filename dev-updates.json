@@ -4,7 +4,8 @@
       "id": "2026-12-11-email-width",
       "date": "2026-12-11",
       "bullets": [
-        "Changed: The start email sits in a 600 px column, so the logo line, text and schedule no longer stretch across a wide Outlook window. Phones still shrink it to fit."
+        "Changed: The start email sits in a 600 px column, so the logo line, text and schedule no longer stretch across a wide Outlook window. Phones still shrink it to fit.",
+        "Changed: Getting Here and the location/parking map move to the bottom of the start email, under Please note. Saved templates move it too, unless someone placed {map} somewhere else on purpose."
       ]
     },
     {

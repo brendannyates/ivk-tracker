@@ -3462,7 +3462,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",
         <div class="status${M ? " ok" : ""}"><span class="dot"></span>${M ? `${esc(M.name || "Map")} · ${M.w} × ${M.h}` : S.smapAsk ? "Checking…" : "No map yet. Upload the clinic’s location/parking map, or paste a template that has the map in it."}</div>
         ${M ? `<img src="data:${M.type};base64,${M.b64}" alt="The location/parking map" style="display:block;max-width:180px;height:auto;margin:8px 0;border:1px solid #d5dde3;border-radius:4px">` : ""}
         <div class="actions"><label class="btn ghost sm line" style="cursor:pointer">Upload Location/Parking Map<input type="file" id="startMapFile" accept="image/png,image/jpeg,image/gif" hidden></label>${M ? `<button class="btn mute sm" data-act="startMapRemove">Remove the map</button>` : ""}</div>
-        <span class="hint">Goes under the schedule with a “Getting Here” heading, or wherever {map} is in the template. Kept in this workbook, not in the template (a cell can’t hold a picture). Use a map only: nothing about a patient.</span></div>`;
+        <span class="hint">Goes under the “Please note” paragraph with a “Getting Here” heading, or wherever else {map} is in the template. Kept in this workbook, not in the template (a cell can’t hold a picture). Use a map only: nothing about a patient.</span></div>`;
   }
   /* a picture as the map: no wider than MAP_MAX_W, PNG or JPEG, whichever is smaller (a flat map is often smaller as PNG) */
   async function mapPicture(blob, name) {
