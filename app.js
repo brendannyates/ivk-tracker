@@ -2459,7 +2459,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",
   function openForms(data, src) {
     closeForms();
     const wrap = document.createElement("div"); wrap.className = "formwrap"; wrap.id = "formwrap";
-    wrap.innerHTML = `<iframe title="${src ? "Access report" : "Forms"}" src="${src || "forms.html?v=9"}"></iframe>`; document.body.appendChild(wrap);
+    wrap.innerHTML = `<iframe title="${src ? "Access report" : "Forms"}" src="${src || "forms.html?v=10"}"></iframe>`; document.body.appendChild(wrap);
     const fr = wrap.querySelector("iframe");
     const onMsg = ev => { if (ev.source !== fr.contentWindow || ev.origin !== location.origin) return; const d = ev.data || {};
       if (d.forms === "ready") fr.contentWindow.postMessage({ forms: "data", data }, location.origin);
