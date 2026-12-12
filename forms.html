@@ -248,7 +248,7 @@ table.av .half{color:var(--accent);font-weight:700}
   /* ---------- the start email ---------- */
   /* Inline-styled for Outlook: sizes in width/height attributes (classic Outlook reads only those), CSS max-width so phones shrink them.
      src = where the pictures come from: the preview uses the files, Copy email data: pictures, the Outlook draft cid: parts. */
-  const FF = "Aptos,Calibri,Arial,sans-serif", LOGO_W = 200, LOGO_H = 83, MAP_W = 520;
+  const FF = "Aptos,Calibri,Arial,sans-serif", LOGO_W = 200, LOGO_H = 83, MAP_W = 520, MAIL_W = 600;
   const logoHtml = src => `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;width:100%"><tr><td align="center" style="padding:0 0 14px;text-align:center;border-bottom:2px solid #F8902A"><img src="${src}" width="${LOGO_W}" height="${LOGO_H}" alt="Mindful Health Solutions" style="display:block;margin:0 auto;width:${LOGO_W}px;max-width:60%;height:auto;border:0;outline:none;text-decoration:none"></td></tr></table>
     <div style="height:16px;line-height:16px;font-size:16px">&nbsp;</div>`;
   function mapHtml(m, src) {
@@ -268,7 +268,9 @@ table.av .half{color:var(--accent);font-weight:700}
   function mailHtml(d, src) {
     src = src || { logo: "assets/logo.png", map: d.email.map ? `data:${d.email.map.type};base64,${d.email.map.b64}` : "" };
     const body = d.email.html ? d.email.body : d.email.body.split(/\n{2,}/).map(par => /^\{(schedule|map)\}$/.test(par.trim()) ? par.trim() : `<p style="margin:0 0 10px">${esc(par).replace(/\n/g, "<br>")}</p>`).join("");
-    return `<div style="font:12pt/1.4 ${FF};color:#000">${logoHtml(src.logo)}${body.replace("{schedule}", () => schedHtml(d)).replace("{map}", () => d.email.map ? mapHtml(d.email.map, src.map) : "")}</div>`;
+    /* one 600 px column (the usual email width) so the logo rule, text and schedule don't stretch across a wide Outlook window:
+       classic Outlook reads the width attribute, other mail apps the CSS, and max-width lets phones shrink it */
+    return `<table width="${MAIL_W}" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;width:100%;max-width:${MAIL_W}px"><tr><td style="padding:0;font:12pt/1.4 ${FF};color:#000">${logoHtml(src.logo)}${body.replace("{schedule}", () => schedHtml(d)).replace("{map}", () => d.email.map ? mapHtml(d.email.map, src.map) : "")}</td></tr></table>`;
   }
   const untag = h => h.replace(/<li[^>]*>/gi, "• ").replace(/<br\s*\/?>|<\/(p|li|ul|div)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{3,}/g, "\n\n").trim();
   const mailText = d => d.email.html ? untag(d.email.body.replace("{map}", "").replace("{schedule}", () => `</p>${esc(schedText(d)).replace(/\n/g, "<br>")}<p>`)) : d.email.body.replace("{map}", "").replace("{schedule}", () => schedText(d));

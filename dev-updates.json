@@ -1,6 +1,13 @@
 {
   "updates": [
     {
+      "id": "2026-12-11-email-width",
+      "date": "2026-12-11",
+      "bullets": [
+        "Changed: The start email sits in a 600 px column, so the logo line, text and schedule no longer stretch across a wide Outlook window. Phones still shrink it to fit."
+      ]
+    },
+    {
       "id": "2026-11-13-index-start",
       "date": "2026-11-13",
       "bullets": [
