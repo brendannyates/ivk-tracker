@@ -1597,7 +1597,7 @@
     startSubject: "SECURE: Upcoming Visit Information | MHS",
     startEmail: [
       `<p style="margin:0"><b>MRN: {mrn}</b><br><br>Hi {first}!<br><br>Thank you for connecting with me via phone recently. As mentioned, please see the information below pertaining to your upcoming visit(s).<br><br>We’re looking forward to meeting you at our {clinic} clinic, <b>{firstVisit}</b> for your first treatment at <b>{address}</b>. Below is a brief overview of what to expect and how to prepare, so your first session goes as smoothly and comfortably as possible. Please note that you may want to budget extra time for your first appointment, though you typically can expect appointments to last at least 2 hours. Your Benefits Investigation Disclosure Form (BIDF) has also been included for your review.</p>`,
-      H("Your Upcoming Appointments:", "6pt"), "{schedule}", "{map}",
+      H("Your Upcoming Appointments:", "6pt"), "{schedule}",
       H("Before Your Appointment:", "6pt"), UL(["<b>Avoid food for at least 4 hours</b> prior to your infusion. Small sips of water are okay up to 1 hour before.",
         "<b>Hydrate well earlier in the day</b>, but limit liquids in the hour leading up to your appointment.", "<b>Take your usual medications</b> unless your provider has instructed otherwise.",
         "<b>Avoid alcohol or recreational substances</b> for at least 24 hours beforehand.", "<b>Arrange a ride home.</b> You will not be able to drive or take rideshare alone after your session.",
@@ -1610,7 +1610,7 @@
       H("How to Contact Us:"), UL(["<b>Email - </b>CC’d is our {clinic} help email, for direct access to our team regarding any needs you may have as it pertains to your appointments (best for non-urgent communication)",
         "<b>Phone -</b> For more immediate communication, any questions before or after your appointment, feel free to contact us directly at <b>{phone}</b>",
         "<b>Portal –</b> Patient Portal messaging is HIPAA secure, offers appointment visibility, and message history if you prefer to consolidate communication"]),
-      `<p style="margin:12pt 0 0"><b>Please note:</b> We ask that patients confirm their appointments or request a reschedule at least 24 <i>business hours </i>prior to their appointment. With our patients’ cooperation, prompt cancellations and reschedules ensure we have appointment availability to accommodate reschedule requests, or make needed adjustments to your schedule. You will receive an electronic confirmation request at least 5 days prior to all appointments.</p>`,
+      `<p style="margin:12pt 0 0"><b>Please note:</b> We ask that patients confirm their appointments or request a reschedule at least 24 <i>business hours </i>prior to their appointment. With our patients’ cooperation, prompt cancellations and reschedules ensure we have appointment availability to accommodate reschedule requests, or make needed adjustments to your schedule. You will receive an electronic confirmation request at least 5 days prior to all appointments.</p>`, "{map}",
       `<p style="margin:12pt 0 0">Whatever you may need, we’re here to ensure you feel supported and informed every step of the way.</p>`,
       "{signature}",
       `<p style="margin:12pt 0 0;font-size:10pt">This email communication and any attachments may contain confidential information for the use of the designated recipients named above.  Distribution, reproduction or any other use of this transmission by any party other than the intended recipient is prohibited and may be subject to protection under the law, including the Health Insurance Portability and Accountability Act (HIPAA).  If you receive this e-mail in error, please notify the sender immediately by reply e-mail and permanently delete this e-mail and any attachments.</p>`
@@ -1710,11 +1710,26 @@
     });
     return { html: out, img, lost };
   }
-  /* one {map} in the body when a map is loaded (after the schedule when the template has no {map}, as saved templates don't); none without */
+  /* one {map} in the body when a map is loaded; none without. The map goes under the "Please note:" paragraph: a {map} still in its
+     old spot right after the schedule (the old default, and where saved templates have it) or no {map} at all moves there. A {map}
+     put anywhere else stays. Without a "Please note": after the schedule, else before the signature, else at the end. */
+  function afterNote(b) {
+    let i = -1; for (const m of b.matchAll(/please\s+note(?:\s|<[^>]*>)*:/gi)) i = m.index;   // the "Please note:" heading, not a "please note that" in the text
+    if (i < 0) return null;
+    const close = /<\/(p|div)>/i.exec(b.slice(i));
+    if (close) { const at = i + close.index + close[0].length; return b.slice(0, at) + "\n{map}" + b.slice(at); }
+    const gap = /\n\s*\n/.exec(b.slice(i));   // a plain-text template: paragraphs are blank-line separated
+    return gap ? b.slice(0, i + gap.index) + "\n\n{map}" + b.slice(i + gap.index) : b + "\n\n{map}";
+  }
   function withMap(body, has) {
-    const b = String(body || "");
+    let b = String(body || "");
     if (!has) return b.replace(/<p[^>]*>\s*\{map\}\s*<\/p>\s*/gi, "").replace(/\{map\}\n?/g, "");
-    if (b.includes("{map}")) { let n = 0; return b.replace(/\{map\}/g, () => n++ ? "" : "{map}"); }
+    { let n = 0; b = b.replace(/\{map\}/g, () => n++ ? "" : "{map}"); }
+    if (/please\s+note(?:\s|<[^>]*>)*:/i.test(b) && (!b.includes("{map}") || /\{schedule\}\s*\{map\}/.test(b))) {
+      const moved = afterNote(b.replace(/(\{schedule\})(\s*)\{map\}\n?/, "$1$2"));
+      if (moved) return moved;
+    }
+    if (b.includes("{map}")) return b;
     if (b.includes("{schedule}")) return b.replace("{schedule}", "{schedule}\n{map}");
     return b.includes("{signature}") ? b.replace("{signature}", "{map}\n{signature}") : b + "\n{map}";
   }

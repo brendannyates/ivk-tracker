@@ -4,9 +4,9 @@ const C = require("../core.js");
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 
-test("the standard start email has {map} right after the schedule", () => {
+test("the standard start email has {map} right after the Please note paragraph", () => {
   const t = C.START_TPL.startEmail;
-  assert.ok(t.includes("{schedule}\n{map}"));
+  assert.ok(/Please note:[^\n]*<\/p>\n\{map\}/.test(t) && !t.includes("{schedule}\n{map}"));
   assert.equal(t.match(/\{map\}/g).length, 1);
 });
 
@@ -48,4 +48,10 @@ test("withMap: one {map} with a map, none without", () => {
   assert.equal(C.withMap("<p>a</p>{schedule}<p>b</p>", true), "<p>a</p>{schedule}\n{map}<p>b</p>");
   assert.equal(C.withMap("<p>a</p>{signature}", true), "<p>a</p>{map}\n{signature}");
   assert.equal(C.withMap("<p>a</p>", true), "<p>a</p>\n{map}");
+  /* with a Please note paragraph: the old spot (or none) moves under it; a {map} placed elsewhere stays */
+  assert.equal(C.withMap("{schedule}\n{map}\n<p><b>Please note:</b> x</p><p>z</p>", true), "{schedule}\n<p><b>Please note:</b> x</p>\n{map}<p>z</p>");
+  assert.equal(C.withMap("{schedule}<p>Please note: x</p>", true), "{schedule}<p>Please note: x</p>\n{map}");
+  assert.equal(C.withMap("<p>{map}</p>{schedule}<p>Please note: x</p>", true), "<p>{map}</p>{schedule}<p>Please note: x</p>");
+  assert.equal(C.withMap("<p>Please note that x</p>{schedule}\n{map}<p><b>Please note</b>: y</p>", true), "<p>Please note that x</p>{schedule}\n<p><b>Please note</b>: y</p>\n{map}");
+  assert.equal(C.withMap("Hi\n\n{schedule}\n\nPlease note: x\n\nBye", true), "Hi\n\n{schedule}\n\nPlease note: x\n\n{map}\n\nBye");
 });
