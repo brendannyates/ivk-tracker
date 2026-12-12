@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "id": "2026-12-11-email-schedule",
+      "date": "2026-12-11",
+      "bullets": [
+        "Changed: The start email shows the schedule as a small picture sized to the visits, with no extra space; the full schedule is still attached as a PDF.",
+        "Changed: The schedule PDF is cut to its content when it fits on one page, so there is no blank half page. Longer schedules stay on letter pages."
+      ]
+    },
+    {
       "id": "2026-11-13-index-start",
       "date": "2026-11-13",
       "bullets": [
