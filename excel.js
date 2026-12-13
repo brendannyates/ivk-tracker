@@ -231,7 +231,13 @@
       /* column B is Patient, or LASFIR once renamed (same LASFIR code either way; an unlinked hold has its code and Status HOLD) */
       if (APPT_HDR.some((k, i) => hn[c0 + i] !== k && !(k === "patient" && hn[c0 + i] === "lasfir"))) throw new Error("Stopped: the Appt List table should start with MRN, Patient (or LASFIR), Date, Time, Provider, Event, Status, Location, in that order.");
       const top = b.getCell(0, c0).getResizedRange(0, W - 1), last = b.getRow(had - 1); top.load("formulas"); last.load("formulasR1C1"); await ctx.sync();
-      if (top.formulas[0].some(isF)) throw new Error("Stopped: one of the MRN to Location columns holds a formula.");
+      /* say which column and cell, and what to do: the upload writes values there, so a formula would be lost */
+      const fj = top.formulas[0].findIndex(isF);
+      if (fj >= 0) {
+        const cell = b.getCell(0, c0 + fj); cell.load("address"); await ctx.sync();
+        const at = String(cell.address).split("!").pop().split(":")[0].replace(/\$/g, ""), name = h.values[0][c0 + fj], f = String(top.formulas[0][fj]).slice(0, 40);
+        throw new Error(`Stopped: the Appt List's ${name} column holds a formula (${at} is ${f}). The upload writes plain values in MRN to Location. Copy the ${name} column and Paste Values over it, then upload again.`);
+      }
       if (rows.length > had) {
         t.resize(t.getRange().getResizedRange(rows.length - had, 0)); await ctx.sync();
         b = t.getDataBodyRange(); b.load("rowCount"); await ctx.sync();
