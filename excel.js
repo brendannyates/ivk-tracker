@@ -228,7 +228,8 @@
       const t = ctx.workbook.tables.getItem(tm.appt), h = t.getHeaderRowRange(); h.load("values");
       let b = t.getDataBodyRange(); b.load("rowCount"); await ctx.sync();
       const hn = h.values[0].map(C.norm), c0 = hn.indexOf("mrn"), had = b.rowCount, W = APPT_HDR.length;
-      if (APPT_HDR.some((k, i) => hn[c0 + i] !== k)) throw new Error("Stopped: the Appt List table should start with MRN, Patient, Date, Time, Provider, Event, Status, Location, in that order.");
+      /* column B is Patient, or LASFIR once renamed (same LASFIR code either way; an unlinked hold has its code and Status HOLD) */
+      if (APPT_HDR.some((k, i) => hn[c0 + i] !== k && !(k === "patient" && hn[c0 + i] === "lasfir"))) throw new Error("Stopped: the Appt List table should start with MRN, Patient (or LASFIR), Date, Time, Provider, Event, Status, Location, in that order.");
       const top = b.getCell(0, c0).getResizedRange(0, W - 1), last = b.getRow(had - 1); top.load("formulas"); last.load("formulasR1C1"); await ctx.sync();
       if (top.formulas[0].some(isF)) throw new Error("Stopped: one of the MRN to Location columns holds a formula.");
       if (rows.length > had) {

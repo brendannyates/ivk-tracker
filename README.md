@@ -247,6 +247,13 @@ patient's name and date of birth.
   are kept on the hidden tab with no patient on them (date, time, provider, event, status). The Index Planner tab's grid is then
   rewritten as plain values; the lookups into the other workbook are gone. Older exports read too: .xls (Excel 97-2003, or a web
   page saved as .xls), Excel 2003 XML, CSV or text; the report on any sheet; dates written out; the time inside the date-time.
+- **Unlinked holds**: the IVK report's second column (Patient, or LASFIR once renamed) is the LASFIR code, and a last Patient
+  column (Last, First) is the only thing NextGen keeps on a hold that was booked and then unlinked from the chart: no MRN, so Luma
+  never asks the patient to confirm. The upload keeps those rows with MRN blank, the LASFIR made from that name and Status HOLD;
+  the name is never written. The tracker matches them to the Master Patient Tracker by LASFIR (one patient only), shows them as
+  HOLD with an Unlinked Hold pill on Today, the Schedule and the visit card, counts them as booked visits with a "N holds" pill,
+  and lists them on Action items when within 2 weeks, within half the patient's frequency of a linked visit (or the same day),
+  or for a patient who isn't active.
 - **Other clinics**: the report can include the neighbouring clinics. The upload asks which locations are this clinic's (kept as
   the Locations setting); only those go on the Appt List tab. The other clinics' IVK visits go to tblIvkElsewhere (LASFIR, no
   names) and are used only to check a transfer or Oakland hand-off is booked there: "nothing booked there yet" is a need, a

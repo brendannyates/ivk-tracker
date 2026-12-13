@@ -81,6 +81,9 @@
     S.tags = C.tagsOf(cfg); S.replies = C.replyRows(r.tblIvkReplies);
     S.P = C.patients(r.mpt); S.PM = new Map(S.P.map(p => [p.mrn, p]));
     S.A = C.appts(r.appt);
+    /* unlinked holds (Status HOLD, no MRN): matched to the tracker by LASFIR, kept in memory only; one that isn't on the tracker
+       gets "HOLD-CODE" as its key so it can still be opened. Nothing here is written back to an MRN cell on the Appt List. */
+    for (const a of S.A) if (a.unlinked) { const p = C.codeMatch(S.P, a.code); a.p = p; a.mrn = p ? p.mrn : C.holdKey(a.code); }
     /* a tracker row whose Patient Name isn't a code takes the code from the Appt List's Name column, never the name itself */
     const codeOf = new Map(S.A.filter(a => a.code).map(a => [a.mrn, a.code]));
     for (const p of S.P) if (!p.code) p.code = codeOf.get(p.mrn) || "(no code)"; S.V = C.visitRows(r.visits); S.CS = C.consults(r.consults, T);
@@ -120,10 +123,11 @@
     S.PF = C.profileRows(r.tblIvkProfile); S.profOn = !!r.tables?.own?.tblIvkProfile;
     /* eligibility pulls on the hidden Eligibility Checks tab, by MRN (digits), newest first */
     S.EL = new Map(); for (const e of C.eligRows(r.eligChecks)) { if (!S.EL.has(e.mrn)) S.EL.set(e.mrn, []); S.EL.get(e.mrn).push(e); }
-    S.gaps = C.profileGaps(S.A, S.PM, S.PF, T, 28);
+    /* an unlinked hold nobody on the tracker matches has no chart to make a profile for */
+    S.gaps = C.profileGaps(S.A.filter(a => !(a.unlinked && !a.p)), S.PM, S.PF, T, 28);
     S.x.noProfile = new Set();   // patients on the tracker have their profile in its columns
     /* every treatment start: a profile once it's booked, Case Management in NextGen on the day */
-    S.SL = C.startList({ today: T, appts: S.A, PM: S.PM, PF: S.PF, ST: S.ST, CS: S.CS, visits: S.V, cfg }); S.x.SL = S.SL;
+    S.SL = C.startList({ today: T, appts: S.A.filter(a => !(a.unlinked && !a.p)), PM: S.PM, PF: S.PF, ST: S.ST, CS: S.CS, visits: S.V, cfg }); S.x.SL = S.SL;
     /* a visit takes its post check when it's an index visit (a treatment start, an Induction patient) or the patient requires one */
     const needsPost = (mrn, ev) => { const p = S.PM.get(mrn); return /start/i.test(ev) || !!p?.reqPost || /induction/i.test(p?.status || ""); };
     /* provider time off: their template slots go on those days, or become the covering provider's */
@@ -460,13 +464,24 @@
       <div class="tside">${visitCardHTML(visitBy(S.sel), F)}</div></div>`;
   }
   /* Action items: protocols due a step down (all index visits kept, still at the index rate), cancellations the desk has to call
-     late or not, and visits booked on a day the clinic is closed */
+     late or not, visits booked on a day the clinic is closed, and unlinked holds that may be forgotten (within 2 weeks, too close
+     to one of the patient's linked visits, or the patient isn't active) */
   function actionItems() {
     const T = todayS();
     const proto = S.P.map(p => ({ p, n: C.needs(p, S.x).find(y => y.k === "indexdone" || y.k === "stepdown") })).filter(x => x.n);
     const review = S.ML.filter(m => m.kind === "review");
     const shut = C.closureClashes(S.EX, S.A, S.holds, T);
-    return { proto, review, shut, n: proto.length + review.length + shut.reduce((k, x) => k + x.list.length, 0) };
+    const ul = C.unlinkedItems(S.A, S.P, T, S.cfg);
+    return { proto, review, shut, ul, n: proto.length + review.length + ul.length + shut.reduce((k, x) => k + x.list.length, 0) };
+  }
+  /* why an unlinked hold is on Action items, plain text */
+  function ulWhy(x) {
+    const c = x.close, out = [];
+    if (c) out.push(c.gap === 0 ? "same day as a linked visit" : `${plural(c.gap, "day")} from a linked visit on ${dshort(c.b.date)}${x.p?.freq ? ` (${x.p.freq})` : ""}`);
+    if (x.why.includes("inactive")) out.push(`${x.p.status || "not active"} on the tracker`);
+    if (x.nomatch) out.push("not on the tracker");
+    if (x.why.includes("soon")) out.push(x.a.date === todayS() ? "today" : "within 2 weeks");
+    return out.join(", ");
   }
   function actionsHTML() {
     const I = actionItems(); if (!I.n) return "";
@@ -476,9 +491,12 @@
       <span class="acts"><button class="btn line sm" data-act="missSet" data-k="${esc(m.key)}" data-v="late">Late cancel</button><button class="btn mute sm" data-act="missSet" data-k="${esc(m.key)}" data-v="notlate">Not late</button></span></div>`;
     const sRow = x => `<div class="nrow stack"><b>Closed ${exDates(x.e)}</b><span class="i">${esc(x.e.note || "Clinic closure")}: ${x.list.slice(0, 6).map(a => `${esc(a.code || "—")} ${dshort(a.date)} ${C.fmtT(a.time)}${a.hold ? " hold" : ""}`).join(", ")}${x.list.length > 6 ? ` and ${x.list.length - 6} more` : ""}. Move or cancel in NextGen.</span>
       <span class="acts"><button class="btn line sm" data-act="schedDay" data-d="${x.list[0].date}">Open the week</button></span></div>`;
+    const uRow = x => `<div class="nrow stack"><b>HOLD ${esc(x.a.code || "—")}</b><span class="i"><span class="pcb ul" title="${UL_TIP}">Unlinked Hold</span>${dshort(x.a.date)} ${C.fmtT(x.a.time)} · ${esc(C.provName(x.a.provider) || "")} · ${esc(ulWhy(x))}. Link it to the chart in NextGen or remove it.</span>
+      <span class="acts"><button class="btn line sm" data-act="schedDay" data-d="${x.a.date}">Open the week</button></span></div>`;
     return `<section class="card list"><div class="lh"><h2>Action items</h2><span>${plural(I.n, "to do", "to do")}</span></div>
-      ${I.proto.map(pRow).join("")}${I.review.map(rRow).join("")}${I.shut.map(sRow).join("")}
-      ${I.review.length ? `<p class="note">Cancelled within ${plural(+S.cfg.LateCancelDays || 1, "day")} of the visit: say whether it was a late cancel. A visit cancelled on its own day is always one.</p>` : ""}</section>`;
+      ${I.proto.map(pRow).join("")}${I.review.map(rRow).join("")}${I.shut.map(sRow).join("")}${I.ul.map(uRow).join("")}
+      ${I.review.length ? `<p class="note">Cancelled within ${plural(+S.cfg.LateCancelDays || 1, "day")} of the visit: say whether it was a late cancel. A visit cancelled on its own day is always one.</p>` : ""}
+      ${I.ul.length ? `<p class="note">Unlinked holds have no MRN in NextGen, so Luma isn’t reminding anyone. They may be forgotten holds that need removing.</p>` : ""}</section>`;
   }
   /* a tblIvkMissed row for a visit */
   const missRow = (m, patch) => Object.assign({ Date: C.isoOf(m.date), Time: m.time != null ? C.fmtT(m.time) : "", MRN: m.mrn, Patient: m.code || "", Provider: m.provider || "", By: S.name, Updated: new Date().toISOString() }, patch);
@@ -569,12 +587,18 @@
     const right = S.plan && v.st.chair && (v.ph === "tx" || v.ph === "in") ? chairTxt(v.st.chair) : "";
     return `<button class="row${v.ph === "done" || v.ph === "gone" || v.ph === "noshow" ? " past" : ""}" data-act="sel" data-k="${esc(v.key)}" aria-pressed="${S.sel === v.key}">
       <span class="tm">${C.fmtT(v.a.time).replace(/ ?[AP]M$/, "")}</span><span class="w">${w}</span>
-      <span class="i"><span class="ktab ${kindOf(v)}"></span><b>${esc(C.code(v))}</b>${mrnTag(v.a.mrn)}<span class="m">${esc(info)}</span>${flag ? `<span class="f">${esc(flag)}</span>` : ""}</span>
+      <span class="i"><span class="ktab ${kindOf(v)}"></span><b>${esc(C.code(v))}</b>${ulPill(v.a)}${mrnTag(v.a.mrn)}<span class="m">${esc(info)}</span>${flag ? `<span class="f">${esc(flag)}</span>` : ""}</span>
       <span class="r">${esc(right)}</span></button>`;
   }
   const inTxt = t => { if (t == null) return ""; const d = t - nowMin(); return d <= 0 ? "Due now" : d >= 60 ? `In ${Math.floor(d / 60)} h${d % 60 ? ` ${d % 60} min` : ""}` : `In ${d} min`; };
-  const listHTML = (title, count, L, empty) => `<section class="card list"><div class="lh"><h2>${title}</h2><span>${count}</span></div>${L.map(rowHTML).join("") || `<p class="empty">${empty}</p>`}</section>`;
-  const mrnTag = m => m ? `<small class="pm">${esc(m)}</small>` : "";
+  const listHTML = (title, count, L, empty) => `<section class="card list"><div class="lh"><h2>${title}</h2><span>${count}${holdsPill(L.map(v => v.a))}</span></div>${L.map(rowHTML).join("") || `<p class="empty">${empty}</p>`}</section>`;
+  const mrnTag = m => m && !/^HOLD-/.test(m) ? `<small class="pm">${esc(m)}</small>` : "";
+  /* unlinked holds (Status HOLD, no MRN in NextGen): booked, then unlinked from the chart, so Luma isn't reminding the patient */
+  const UL_TIP = "Booked in NextGen, then unlinked from the chart: no MRN, so Luma isn’t asking the patient to confirm";
+  const ulPill = a => C.isUnlinked(a) ? ` <span class="pcb ul" title="${UL_TIP}">Unlinked Hold</span>` : "";
+  /* "(3 holds)" beside a count that includes them */
+  const holdsPill = L => { const n = (L || []).filter(a => C.isUnlinked(a) && !C.isCancelled(a)).length; return n ? ` <span class="pcb ul" title="${UL_TIP}">${plural(n, "hold")}</span>` : ""; };
+  const mrnTxt = a => C.isUnlinked(a) ? (a.p ? `No MRN in NextGen (tracker MRN ${a.mrn})` : "No MRN in NextGen") : `MRN ${a.mrn}`;
   /* in a window title */
   const mrnH = m => m ? ` <span class="mrn">MRN ${esc(m)}</span>` : "";
   function doneHTML(F) {
@@ -605,11 +629,11 @@
     const sv = /start/i.test(v.a.event || "") ? S.SL.find(s => s.key === C.startKey(v.a.date, v.a.mrn)) || null : null;
     const where = ({ in: "Checked in", tx: rnOn() ? "In treatment" : "Checked in", done: "Checked out", noshow: "No-show", gone: "Not coming" })[v.ph] || "";
     const loc = where + (S.plan && v.st.chair && (v.ph === "in" || v.ph === "tx") ? ` · ${chairTxt(v.st.chair)}` : "");
-    const meta = [`${C.fmtT(v.a.time)} ${kindTxt(v).toLowerCase()}`, C.provName(v.a.provider), `MRN ${v.a.mrn}`].filter(Boolean).join(" · ");
+    const meta = [`${C.fmtT(v.a.time)} ${kindTxt(v).toLowerCase()}`, C.provName(v.a.provider), mrnTxt(v.a)].filter(Boolean).join(" · ");
     const ix = p ? C.indexState(p, S.A, T, S.cfg) : null, kd = kindOf(v), pt = p ? ptOf(p.mrn) : null;
     /* the visit's own treatment number in index: 1 is the Start (one tag, never "Index 1 of 6"); a wrong NextGen type is flagged */
     const txn = ix && !ix.complete ? (C.txNo(p, S.A, v.a.date, v.a.time) ?? Math.min(ix.N, ix.done + 1)) : null;
-    const tags = [kd === "st" || txn === 1 ? ["st", "Treatment start"] : null, txn > 1 ? ["ix", `Index ${txn} of ${ix.N}`] : null,
+    const tags = [C.isUnlinked(v.a) ? ["bad", "Unlinked Hold"] : null, kd === "st" || txn === 1 ? ["st", "Treatment start"] : null, txn > 1 ? ["ix", `Index ${txn} of ${ix.N}`] : null,
       txn === 1 && kd !== "st" ? ["bad", "Booked as a follow-up: book it as a Start"] : txn > 1 && kd === "st" ? ["bad", "Booked as a start: book it as a follow-up"] : null, pc ? ["ix", "Requires post-check"] : null,
       pt?.oak ? ["", "Oakland"] : null, p?.freq ? ["", p.freq] : null].filter(Boolean);
     const arr = sentToday("arrival", c), ask = sentToday("protocol", c), post = v.st.seat != null && pc ? v.st.seat + +S.cfg.PostCheckMin : null;
@@ -655,8 +679,9 @@
       <p class="lead${vs.warn ? " soon" : ""}">${esc(vs.lead)}</p>${vs.body ? `<p class="body">${esc(vs.body)}</p>` : ""}
       ${ish ? `<div class="msg warn"><b>Index not fully booked.</b> ${ish.booked} of the ${ish.need} visits after this start are on the list, and ${esc(c)} is in Induction at ${esc(p.freq || "the index protocol")}. <button class="btn ghost sm" data-act="pvPlan" data-m="${esc(v.a.mrn)}">Plan index visits</button></div>` : ""}
       ${xs && !xs.due ? `<p class="note">Transfer to ${esc(xs.to)}${xs.date != null ? ` on ${C.fmtD(xs.date)}` : ""}; confirm it at their last visit here${xs.last ? ` (${C.fmtD(xs.last.date)})` : ""}.${thereTxt(xs.there, xs.to)}</p>` : ""}
+      ${C.isUnlinked(v.a) ? `<div class="msg warn"><b>Unlinked Hold.</b> NextGen has this time with no chart linked, so the patient isn’t getting Luma reminders. Link it to the chart in NextGen, or remove the hold if it’s no longer needed.${p ? ` Matched to ${esc(p.code)} on the tracker by LASFIR.` : ""}</div>` : ""}
       <ol class="steps">${steps}</ol>
-      ${p ? factsHTML(p, v) : `<p class="note warn">This patient isn’t on the Master Patient Tracker yet, so there’s no protocol, auth or payment to check.</p><button class="btn ghost" data-act="profile" data-m="${esc(v.a.mrn)}">Create their profile</button>`}
+      ${p ? factsHTML(p, v) : C.isUnlinked(v.a) ? `<p class="note warn">No one on the Master Patient Tracker has the code ${esc(c)}, so there’s no protocol, auth or payment to check.</p>` : `<p class="note warn">This patient isn’t on the Master Patient Tracker yet, so there’s no protocol, auth or payment to check.</p><button class="btn ghost" data-act="profile" data-m="${esc(v.a.mrn)}">Create their profile</button>`}
       ${vs.pri ? `<button class="btn primary big" data-act="${vs.pri[0]}" data-k="${k}" data-m="${esc(v.a.mrn)}"${S.busy ? " disabled" : ""}>${esc(vs.pri[1])}</button>` : ""}
       ${sec.length ? `<div class="actions mid">${sec.map(g => bt("mute", g)).join("")}</div>` : ""}
       ${quiet.length ? `<div class="actions mid">${quiet.map(g => bt("mute sm", g)).join("")}</div>` : ""}</aside>`;
@@ -719,8 +744,8 @@
     };
     const blk = a => { const s = stateOf(a), p = a.p, flag = p && a.date >= T && C.futureOf(S.A, p.mrn, a.date).length === 0 && C.isActive(p) && !/prn/i.test(p.freq);
       const k = visitKind(a), bk = bookOf(a), miss = !!bk?.miss, pc = !!p?.reqPost, pk = bk?.post ? `${a.date}|${bk.postAt}|${bk.pkey}` : "";
-      const label = `${a.code || "No code"}, MRN ${a.mrn}, at ${C.fmtT(a.time)}, ${C.provName(a.provider)}${k ? `, ${KIND_WORD[k]}` : ""}${pc ? ", requires a post-check" : ""}, ${a.status}${miss ? `. ${MISS_TXT}` : ""}`;
-      return `<div class="blkw"><button class="blk ${s}${k ? ` k-${k}` : ""}${shutOn(a.date) && s !== "cx" && s !== "lc" ? " shut" : ""}" data-act="schedPick" data-m="${esc(a.mrn)}" data-d="${a.date}" data-t="${a.time}"${pk ? ` data-pc="${esc(pk)}"` : ""} aria-label="${esc(label)}"><span class="br"><b>${esc(a.code || "No code")}</b>${pc ? ` <span class="pcb" title="Requires a post-check">PC</span>` : ""}${S.SO.get(a.mrn)?.status === "waiting" && S.SO.get(a.mrn).booked === a.date ? ` <span class="pcb so" title="On the cancellation waitlist">Waitlist</span>` : ""}<span class="pm">${esc(a.mrn)}</span></span><span class="br sm"><span class="bp">${esc(C.provName(a.provider))}${k === "st" ? ", start" : k === "ix" ? `, index${(() => { const n = p ? C.txNo(p, S.A, a.date, a.time) : null; return n ? ` ${n}` : ""; })()}` : ""}${s === "noshow" ? ", no-show" : s === "lc" ? ", late cancel" : shutOn(a.date) ? ", clinic closed" : flag ? ", last booked" : ""}</span><span class="bt">${C.fmtT(a.time)}</span></span></button>${miss ? missTag() : ""}</div>`; };
+      const ul = C.isUnlinked(a), label = `${ul ? "Unlinked hold " : ""}${a.code || "No code"}, ${mrnTxt(a)}, at ${C.fmtT(a.time)}, ${C.provName(a.provider)}${k ? `, ${KIND_WORD[k]}` : ""}${pc ? ", requires a post-check" : ""}, ${a.status}${miss ? `. ${MISS_TXT}` : ""}`;
+      return `<div class="blkw"><button class="blk ${s}${k ? ` k-${k}` : ""}${shutOn(a.date) && s !== "cx" && s !== "lc" ? " shut" : ""}" data-act="schedPick" data-m="${esc(a.mrn)}" data-d="${a.date}" data-t="${a.time}"${pk ? ` data-pc="${esc(pk)}"` : ""} aria-label="${esc(label)}"><span class="br"><b>${ul ? "HOLD " : ""}${esc(a.code || "No code")}</b>${ulPill(a)}${pc ? ` <span class="pcb" title="Requires a post-check">PC</span>` : ""}${S.SO.get(a.mrn)?.status === "waiting" && S.SO.get(a.mrn).booked === a.date ? ` <span class="pcb so" title="On the cancellation waitlist">Waitlist</span>` : ""}${ul ? "" : `<span class="pm">${esc(a.mrn)}</span>`}</span><span class="br sm"><span class="bp">${esc(C.provName(a.provider))}${k === "st" ? ", start" : k === "ix" ? `, index${(() => { const n = p ? C.txNo(p, S.A, a.date, a.time) : null; return n ? ` ${n}` : ""; })()}` : ""}${s === "noshow" ? ", no-show" : s === "lc" ? ", late cancel" : shutOn(a.date) ? ", clinic closed" : flag ? ", last booked" : ""}</span><span class="bt">${C.fmtT(a.time)}</span></span></button>${miss ? missTag() : ""}</div>`; };
     const hblk = b => { const late = C.holdState(b.h, S.A, Date.now(), S.cfg) === "late", pk = `${b.h.date}|${b.postAt}|${b.pkey}`;
       return `<button class="blk hold k-ix${late ? " late" : ""}" data-act="ipPick" data-m="${esc(b.mrn)}" data-pc="${esc(pk)}" aria-label="${esc(`${b.h.n === 1 ? "Start hold" : "Hold"} for ${b.code} at ${C.fmtT(b.time)}${late ? ", not confirmed booked" : ""}`)}">${b.h.n === 1 ? "Start hold" : "Hold"} <b>${esc(b.code)}</b> ${C.fmtT(b.time)}<small>${esc(provLabel(b.provider))}${late ? ", not confirmed" : b.h.by ? `, by ${esc(b.h.by)}` : ""}</small></button>`; };
     /* an open slot: pressed, it's held for a patient (or, for an index start, planned from) */
@@ -733,14 +758,14 @@
     const shutW = W.days.map(d => C.closureOn(S.EX, d)), nShut = S.A.filter(a => a.date > start && a.date < start + 6 && !C.isCancelled(a) && shutOn(a.date)).length;
     const nLate = S.A.filter(a => a.date > start && a.date < start + 6 && isLate(a)).length;
     const nPc = new Set(S.A.filter(a => a.date > start && a.date < start + 6 && !C.isCancelled(a) && S.PM.get(a.mrn)?.reqPost).map(a => a.mrn)).size;
-    return `${head("Schedule", `Week of ${label}: ${plural(W.count, "IVK visit")}${W.count ? `, ${W.days.map((d, i) => W.byDay[i] ? `${["Mon", "Tue", "Wed", "Thu", "Fri"][i]} ${W.byDay[i]}` : "").filter(Boolean).join(", ")}` : ""}${S.grids.length ? `, ${plural(nOpen, "index-eligible start")}` : ""}${nPc ? `, ${plural(nPc, "patient")} needing a post check` : ""}`, true)}
+    return `${head("Schedule", `Week of ${label}: ${plural(W.count, "IVK visit")}${(n => n ? ` (${plural(n, "unlinked hold")})` : "")(S.A.filter(a => a.date > start && a.date < start + 6 && C.isUnlinked(a) && !C.isCancelled(a)).length)}${W.count ? `, ${W.days.map((d, i) => W.byDay[i] ? `${["Mon", "Tue", "Wed", "Thu", "Fri"][i]} ${W.byDay[i]}` : "").filter(Boolean).join(", ")}` : ""}${S.grids.length ? `, ${plural(nOpen, "index-eligible start")}` : ""}${nPc ? `, ${plural(nPc, "patient")} needing a post check` : ""}`, true)}
       <section class="card sched"><div class="wkbar"><span class="lbl">${label}</span>
         <button class="btn ghost sm" data-act="wk" data-v="0"${S.wk === 0 ? " disabled" : ""}>This week</button><button class="btn ghost sm" data-act="wk" data-v="-1">Previous week</button><button class="btn ghost sm" data-act="wk" data-v="1">Next week</button>
         <label class="wkjump">Go to<input type="date" id="wkJump" value="${C.isoOf(start + 1)}" aria-label="Go to the week of a date"></label>
         <button class="btn ghost sm" data-act="printWeek" style="margin-left:auto">Print this week</button></div>
       ${shutW.some(Boolean) ? `<p class="note warn">Clinic closed ${shutW.map((e, i) => e ? `${["Mon", "Tue", "Wed", "Thu", "Fri"][i]} ${C.fmtD(W.days[i])}${e.note ? ` (${esc(e.note)})` : ""}` : "").filter(Boolean).join(", ")}${nShut ? `: <b>${plural(nShut, "visit")} still booked</b>, move or cancel in NextGen` : ""}.</p>` : ""}
       ${nLate ? `<p class="note">${plural(nLate, "late cancel")} this week: shown crossed out in its time, not as an opening.</p>` : ""}
-      <ul class="key skey"><li><span class="ktab st"></span>Treatment start</li><li><span class="tsw lcs"></span>Late cancel</li><li><span class="ktab ix"></span>Index visit</li><li><span class="pcb">PC</span>Requires a post-check</li><li><span class="tsw pcs"></span>Where a post check lands</li><li><span class="miss sm">i</span>Not on its template slot</li><li class="muted">“last booked” = nothing booked after it</li></ul>
+      <ul class="key skey"><li><span class="ktab st"></span>Treatment start</li><li><span class="tsw lcs"></span>Late cancel</li><li><span class="ktab ix"></span>Index visit</li><li><span class="pcb">PC</span>Requires a post-check</li><li><span class="tsw pcs"></span>Where a post check lands</li><li><span class="miss sm">i</span>Not on its template slot</li><li><span class="pcb ul">Unlinked Hold</span>No MRN in NextGen, no Luma reminders</li><li class="muted">“last booked” = nothing booked after it</li></ul>
       <div class="sgrid"><div></div>${W.days.map(d => `<div class="ch${d === T ? " today" : ""}${shutOn(d) ? " shut" : ""}">${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"][C.weekday(d) - 1]}<small>${C.fmtD(d)}${shutOn(d) ? ` · Closed${shutOn(d).note ? `: ${esc(shutOn(d).note)}` : ""}` : ""}</small></div>`).join("")}${cells}</div></section>${soonerHTML()}`;
   }
 
@@ -1532,7 +1557,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",
     const T = todayS(), m = esc(p.mrn), fut = C.scheduleOf(p, S.A, T), past = S.A.filter(a => a.mrn === p.mrn && a.date < T && !C.isCancelled(a)).sort((a, b) => b.date - a.date).slice(0, 5);
     const miss = (d, t) => !!C.daySlots(d, S.X).bookings.find(b => b.kind === "appt" && b.mrn === p.mrn && b.time === t)?.miss;
     const row = x => { const a = { event: x.type === "Treatment start" ? "start" : "", mrn: p.mrn, date: x.date, time: x.time }, k = visitKind(a), mi = S.grids.length && miss(x.date, x.time);
-      return `<li class="step now${k ? ` k-${k}` : ""}"><span class="k">${x.n || ""}</span><span><span class="t">${esc(x.day)}, ${esc(x.at)}${mi ? missTag() : ""}</span><span class="m">${x.loc ? `${esc(x.loc)}, ` : ""}${esc(x.provider)}, ${k === "st" ? "treatment start" : k === "ix" ? "index visit" : "infusion"}${p.reqPost || k ? `, post check ${C.fmtT(x.time + +S.cfg.PostCheckMin)}` : ""}${x.status && !/expected/i.test(x.status) ? `, ${esc(x.status)}` : ""}</span></span><span class="w">${x.n ? `Treatment ${x.n}` : ""}</span></li>`; };
+      return `<li class="step now${k ? ` k-${k}` : ""}"><span class="k">${x.n || ""}</span><span><span class="t">${esc(x.day)}, ${esc(x.at)}${mi ? missTag() : ""}</span><span class="m">${x.loc ? `${esc(x.loc)}, ` : ""}${esc(x.provider)}, ${k === "st" ? "treatment start" : k === "ix" ? "index visit" : "infusion"}${p.reqPost || k ? `, post check ${C.fmtT(x.time + +S.cfg.PostCheckMin)}` : ""}${x.status && !/expected/i.test(x.status) ? `, ${/^hold$/i.test(x.status) ? "Unlinked Hold (no Luma reminders)" : esc(x.status)}` : ""}</span></span><span class="w">${x.n ? `Treatment ${x.n}` : ""}</span></li>`; };
     const hs = holdsOf(p.mrn).filter(h => h.state !== "booked" || h.conf !== "onlist");
     /* start paperwork and the start email only for a treatment start on the list (the email only before its day), never follow-ups */
     const st = C.nextStart(p, S.A, T), vc = C.visitCounts(p.mrn, S.A, S.x.E, T);
@@ -2778,6 +2803,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",
     async protoClear() { const m = S.m; closeModal(); await write("Saving…", () => Store.savePt(m.mrn, ptPatch({ code: m.code }, { Protocol: "" })), `${m.code} is back on the clinic’s index protocol.`); },
     /* a booked visit on the Schedule opens the waitlist form for it (with a button to the patient, or a profile for someone new) */
     schedPick: e => { const mrn = e.dataset.m, d = +e.dataset.d, t = e.dataset.t === "" ? null : +e.dataset.t, a = S.A.find(x => x.mrn === mrn && x.date === d && (t == null || x.time === t)); if (!a) return;
+      /* an unlinked hold nobody on the tracker matches has no patient to waitlist: today's opens on Today, others just say why */
+      if (a.unlinked && !a.p) { const v = a.date === todayS() && S.list.find(x => x.a === a); if (v) { S.sel = v.key; S.view = "today"; render(); return; }
+        return toast(`HOLD ${a.code}: unlinked hold, and no one on the Master Patient Tracker has that code. Link it to the chart in NextGen or remove the hold.`); }
       openSooner(mrn, a); },
     /* from the patient view or the waitlist card: the visit they're waitlisted for, else their next one */
     soPt: e => { const mrn = e.dataset.m, r = S.SO.get(mrn), on = !!r && r.status === "waiting";
@@ -3448,7 +3476,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"IBM Plex Sans",
   function upSplit(u) {
     const ours = new Set(u.locs.filter(l => l.ours).map(l => l.loc)), tm = r => r[3] === "" ? "" : C.fmtT(Math.round(r[3] * 1440));
     u.rows = u.all.filter(r => ours.has(r[7]));
-    u.away = u.all.filter(r => !ours.has(r[7])).map(r => { const mrn = C.mrnKey(r[0]), p = S.PM.get(mrn);
+    /* an unlinked hold at another clinic has no MRN to tie it to anyone here: left out */
+    u.away = u.all.filter(r => !ours.has(r[7]) && r[0] !== "").map(r => { const mrn = C.mrnKey(r[0]), p = S.PM.get(mrn);
       return [mrn, p && p.code !== "(no code)" ? p.code : C.lasfir(r[1]), C.isoOf(r[2]), tm(r), r[4], r[5], r[6], r[7]]; });
     u.sh = C.shrink(u.rows, S.A.map(a => a.date)); u.sh.had = S.A.length;
     return u;
