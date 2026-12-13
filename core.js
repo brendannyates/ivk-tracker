@@ -144,10 +144,12 @@
   function appts(values) {
     const { rows } = byHeader(values);
     return rows.map(x => {
-      const g = x.get, date = toSerial(g("date")), time = toMin(g("time")), mrn = mrnKey(g("mrn"));
-      const code = /^[A-Z]{4,8}$/.test(txt(g("name"))) ? txt(g("name")) : lasfir(g("patient"));
-      return { mrn, code, date, time, provider: txt(g("provider")), event: txt(g("event")), status: txt(g("status")), loc: txt(g("location")) };
-    }).filter(a => a.mrn && a.date != null);
+      const g = x.get, date = toSerial(g("date")), time = toMin(g("time")), mrn = mrnKey(g("mrn")), status = txt(g("status"));
+      /* column B is headed Patient, or LASFIR once the report is renamed; an unlinked hold has only its LASFIR (no MRN, Status HOLD) */
+      const pat = g(["lasfir", "patient"]), unlinked = !mrn && /^hold$/i.test(status), nm = txt(g("name"));
+      const code = !unlinked && /^[A-Z]{4,8}$/.test(nm) && nm !== HOLD ? nm : lasfir(pat);
+      return Object.assign({ mrn, code, date, time, provider: txt(g("provider")), event: txt(g("event")), status, loc: txt(g("location")) }, unlinked ? { unlinked: true } : {});
+    }).filter(a => (a.mrn || (a.unlinked && a.code)) && a.date != null);
   }
   const isCancelled = a => /cancel|resched/i.test(a.status);
   const visitKey = (date, mrn, time) => `${isoOf(date)}|${mrn}|${keyT(time)}`;
@@ -483,8 +485,11 @@
 
   /* ---------- NextGen "Appointments Listing" export -> Appt List rows ---------- */
   /* Report headers (row 7 of the export): MRN | Location | Appointment Date | Time | Provider | Appointment Type | Patient | Status.
-     Out: [MRN, Patient, Date serial, Time fraction, Provider, Event, Status, Location], the Appt List table's order. */
-  const REPORT_HDR = { mrn: ["mrn", "mdrc", "medrecnbr", "medrecno", "medicalrecordnumber", "medrec"], patient: ["patient", "patientname", "patname"],
+     Out: [MRN, Patient, Date serial, Time fraction, Provider, Event, Status, Location], the Appt List table's order.
+     The IVK report's Patient (column B, being renamed LASFIR) is the LASFIR code. A later "Patient" column (Last, First) is the one
+     thing NextGen keeps on an unlinked hold: booked, then unlinked from the chart, so the MRN is blank and Luma never reminds the
+     patient. Those rows come out with MRN blank, the LASFIR made from that name and Status HOLD; the name itself is dropped here. */
+  const REPORT_HDR = { mrn: ["mrn", "mdrc", "medrecnbr", "medrecno", "medicalrecordnumber", "medrec"], patient: ["lasfir", "patient", "patientname", "patname"],
     date: ["appointmentdate", "apptdate", "apptdt", "date", "appointmentdatetime", "apptdatetime"],
     time: ["time", "begtm", "appointmenttime", "appttime", "starttime", "begintime", "begtime"], provider: ["provider", "renderingprovider", "resource", "providername", "resourcename"],
     event: ["appointmenttype", "event", "eventtype", "apptevent", "eventname", "appttype"], status: ["status", "sts", "appointmentstatus", "apptstatus"],
@@ -494,16 +499,54 @@
     const hr = aoa.slice(0, 40).findIndex(r => r.some(v => REPORT_HDR.mrn.includes(norm(v))) && r.some(v => REPORT_HDR.date.includes(norm(v))));
     if (hr < 0) return null;
     const hn = aoa[hr].map(norm), idx = REPORT_ORDER.map(k => hn.findIndex(h => REPORT_HDR[k].includes(h)));
+    /* LASFIR column: one headed LASFIR, else the first Patient; the name column: a later Patient (Name) column */
+    const iL = hn.indexOf("lasfir"); if (iL >= 0) idx[1] = iL;
+    const iN = hn.findIndex((h, i) => i > idx[1] && REPORT_HDR.patient.slice(1).includes(h));
     if (["mrn", "patient", "date", "status"].some(k => idx[REPORT_ORDER.indexOf(k)] < 0)) return null;
     const rows = [];
     for (const r of aoa.slice(hr + 1)) {
       /* no time column (older exports): the time inside the date-time */
       const v = idx.map(i => i < 0 ? "" : r[i] ?? ""), d = toSerial(v[2]), t = idx[3] >= 0 ? toMin(v[3]) : num(v[2]) != null ? (num(v[2]) % 1 ? toMin(v[2]) : null) : toMin(v[2]);
-      if (txt(v[0]) === "" || d == null) continue;   // blank and footer lines
+      const named = iN >= 0 ? lasfir(r[iN]) : "", unlinked = txt(v[0]) === "" && !!named;
+      if ((txt(v[0]) === "" && !unlinked) || d == null) continue;   // blank and footer lines
       v[0] = txt(v[0]); v[1] = txt(v[1]); v[2] = d; v[3] = t == null ? "" : t / 1440; for (const j of [4, 5, 6, 7]) v[j] = txt(v[j]);
+      if (unlinked) { if (!/^[A-Z]{4,8}$/.test(v[1]) || v[1] === HOLD) v[1] = named; v[6] = HOLD; }
       rows.push(v);
     }
     return rows;
+  }
+  /* ---------- unlinked holds ---------- */
+  /* An Appt List row with Status HOLD and no MRN: booked in NextGen, then unlinked from the chart. Only its LASFIR is left, so it
+     is matched to the tracker by code (one patient only; two with the same code is no match). It counts as a booked visit. */
+  const HOLD = "HOLD";
+  const isUnlinked = a => !!a && (a.unlinked || (/^hold$/i.test(txt(a.status)) && !txt(a.mrn)));
+  const holdKey = code => `HOLD-${code || "?"}`;
+  function codeMatch(P, code) {
+    if (!code) return null;
+    const m = (P || []).filter(p => p.code === code), mrns = [...new Set(m.map(p => p.mrn))];
+    return mrns.length === 1 ? (m.find(p => isActive(p)) || m[m.length - 1]) : null;
+  }
+  /* The unlinked holds to act on (from today on): within HoldSoonDays (14), too close to one of the patient's linked visits (within
+     half their frequency, at least a day, or the same day: a forgotten duplicate), or the patient isn't active on the tracker.
+     why: soon, close (with gap days and the linked visit), inactive; nomatch rides along when the code isn't on the tracker. */
+  function unlinkedItems(A, P, today, cfg) {
+    const soonD = +((cfg || {}).HoldSoonDays ?? 14), out = [];
+    for (const a of A || []) {
+      if (!isUnlinked(a) || a.date < today || isCancelled(a)) continue;
+      const p = a.p !== undefined ? a.p : codeMatch(P, a.code), why = [];
+      if (a.date - today <= soonD) why.push("soon");
+      let close = null;
+      if (p) {
+        const fd = freqDays(p.freq), lim = Math.max(1, Math.floor((fd || 0) / 2));
+        for (const b of A) if (b !== a && !isUnlinked(b) && b.mrn === p.mrn && !isCancelled(b) && !/no ?show/i.test(b.status)) {
+          const gap = Math.abs(b.date - a.date); if ((gap === 0 || (fd && gap <= lim)) && (!close || gap < close.gap)) close = { gap, b, fd };
+        }
+        if (close) why.push("close");
+        if (!isActive(p)) why.push("inactive");
+      }
+      if (why.length) out.push({ a, p: p || null, why, close, nomatch: !p });
+    }
+    return out.sort((x, y) => x.a.date - y.a.date || (x.a.time ?? 0) - (y.a.time ?? 0));
   }
   /* flag a list that is much smaller than the one on file: under 20 rows, under half, or ends more than a week earlier */
   function shrink(rows, curDates) {
@@ -1480,7 +1523,7 @@
   /* An IVK consult on the wider report (it goes to tblIvkOther, since isIvkVisit leaves consults out). Esketamine doesn't match. */
   const isIvkConsult = ev => /consult/i.test(txt(ev)) && /\b(iv ?ketamine|ivk|ketamine)\b/i.test(txt(ev));
   const liveAppt = a => !isCancelled(a) && !/no ?show/i.test(a.status);
-  const isExpected = a => /expected|scheduled|confirmed|pending/i.test(txt(a.status)) || !txt(a.status);
+  const isExpected = a => /expected|scheduled|confirmed|pending|^hold$/i.test(txt(a.status)) || !txt(a.status);
   const byWhen = (a, b) => a.date - b.date || (a.time ?? 0) - (b.time ?? 0);
   /* The IVK consults at this clinic on the wider report (a blank location counts as ours), cancelled and rescheduled ones aside:
      { date, time, provider, status, mrn, code } by day and time */
@@ -1742,6 +1785,6 @@
     lasfir, provName, mrnKey, pickRow, eventShort, freqDays, byHeader, patients, appts, isCancelled, visitKey, visitRows, phase, isActive, futureOf, asks,
     lastSeen, tagKey, parseTag, tagStr, tagsOf, askProvider, REPLY_COLS, replyRows, replyAction, repliesDue,
     today, code, chairState, chairStatus, askDue, chairList, chairCount, needs, loud, consults, isStartedStage, isIvkConsult, ivkConsults, isExpected, weekBookings, stageNo, protoParse, protoText, protoSchedule, stepText, isApproved, approvedWaiting, keptStartOf, START_COLS, startKey, startRows, consultStarts, startList, fill, protoWords, arrivalText, askText,
-    parseReport, shrink, week, DAYS5, dayNum, sameProv, OTHER_COLS, otherRows, isIvkVisit, FLAG_COLS, flagRows, PLAN_COLS, planRows, HOLD_COLS, holdRows,
+    parseReport, HOLD, isUnlinked, holdKey, codeMatch, unlinkedItems, shrink, week, DAYS5, dayNum, sameProv, OTHER_COLS, otherRows, isIvkVisit, FLAG_COLS, flagRows, PLAN_COLS, planRows, HOLD_COLS, holdRows,
     onList, holding, holdState, holdConfirm, EX_COLS, CLOSED, exRows, exFor, closureOn, closureClashes, withExceptions, exClashes, MISS_COLS, missRows, isKpVa, missList, lateKeys, newCancels, missImpact, missByPatient, missWindows, stepDue, daySlots, postCheckSlots, availOf, availText, fits, planIndex, altSlots, capacity, plannerLayout, plannerGrid };
 });

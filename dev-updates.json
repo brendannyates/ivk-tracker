@@ -1,6 +1,16 @@
 {
   "updates": [
     {
+      "id": "2026-12-12-unlinked-holds",
+      "date": "2026-12-12",
+      "bullets": [
+        "New: Unlinked holds. A NextGen visit with no MRN (booked, then unlinked from the chart) now comes in with the upload instead of being dropped. The Appt List gets its LASFIR, made from the name on the end of the report, a blank MRN and Status HOLD. The name itself is never written.",
+        "New: These show as HOLD with an Unlinked Hold pill on Today, the Schedule and the visit card, and count in the visit totals with a (N holds) pill. Luma isn’t reminding these patients.",
+        "New: Action items list unlinked holds within 2 weeks, too close to one of the patient’s linked visits (within half their frequency, or the same day), or for a patient who isn’t active, so forgotten holds get removed.",
+        "Changed: The Appt List’s second column can be headed LASFIR instead of Patient."
+      ]
+    },
+    {
       "id": "2026-12-11-email-width",
       "date": "2026-12-11",
       "bullets": [
